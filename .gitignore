@@ -13,8 +13,8 @@ htmlcov/
 dist/
 build/
 *.egg-info/
-data/
-snapshots/
-cache/
+/data/
+/snapshots/
+/cache/
 .cache/
 graphify-out/
