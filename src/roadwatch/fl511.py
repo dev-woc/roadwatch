@@ -9,9 +9,9 @@ Confirmed live against the FeatureServer on 2026-12-22.
 
 from __future__ import annotations
 
+import http.client
 import json
 import math
-import urllib.error
 import urllib.parse
 import urllib.request
 from dataclasses import dataclass
@@ -27,7 +27,8 @@ OUT_FIELDS = "OBJECTID_1,ID,DESCRIPT,COUNTY,HIGHWAY,DIRECTION,LATITUDE,LONGITUDE
 
 
 class FL511Error(RuntimeError):
-    """Raised on an ArcGIS error body or inconsistent paging/count data."""
+    """Raised on an ArcGIS error body, inconsistent paging/count data, or a
+    transport failure (connection error, timeout, or truncated response)."""
 
 
 @dataclass(frozen=True)
@@ -64,7 +65,7 @@ def _request_json(url: str, timeout: float) -> dict[str, Any]:
     try:
         with urllib.request.urlopen(req, timeout=timeout) as resp:
             body = resp.read()
-    except urllib.error.URLError as exc:
+    except (OSError, http.client.HTTPException) as exc:
         raise FL511Error(f"request to {url} failed: {exc}") from exc
 
     try:

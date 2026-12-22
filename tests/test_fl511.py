@@ -7,8 +7,10 @@ test that reaches outside loopback.
 
 from __future__ import annotations
 
+import http.client
 import http.server
 import json
+import socket
 import threading
 import urllib.parse
 from collections.abc import Callable, Iterator
@@ -169,3 +171,83 @@ def test_duplicate_source_id_both_survive_as_distinct_cameras() -> None:
     assert len(dupes) == 2
     assert {c.object_id for c in dupes} == {428, 1789}
     assert {c.county for c in dupes} == {"Miami-Dade", "Broward"}
+
+
+# --- _request_json: raw loopback sockets exercising transport failures --------------------
+
+
+@contextmanager
+def _raw_socket_server(handle: Callable[[socket.socket], None]) -> Iterator[str]:
+    sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    sock.bind(("127.0.0.1", 0))
+    sock.listen(1)
+    host, port = sock.getsockname()
+
+    def serve_one() -> None:
+        try:
+            conn, _ = sock.accept()
+        except OSError:
+            return
+        try:
+            handle(conn)
+        finally:
+            conn.close()
+
+    thread = threading.Thread(target=serve_one, daemon=True)
+    thread.start()
+    try:
+        yield f"http://{host}:{port}/layer"
+    finally:
+        thread.join()
+        sock.close()
+
+
+def test_truncated_body_raises_fl511error_from_incomplete_read() -> None:
+    def handle(conn: socket.socket) -> None:
+        conn.recv(4096)
+        body = b'{"count": 1}'
+        headers = (
+            "HTTP/1.1 200 OK\r\n"
+            f"Content-Length: {len(body) + 100}\r\n"
+            "Content-Type: application/json\r\n"
+            "\r\n"
+        ).encode()
+        conn.sendall(headers + body)
+        # Connection closes (EOF) here, short of the declared Content-Length.
+
+    with (
+        _raw_socket_server(handle) as base_url,
+        pytest.raises(fl511.FL511Error) as exc_info,
+    ):
+        fl511.fetch_count(base_url=base_url, timeout=5.0)
+
+    assert isinstance(exc_info.value.__cause__, http.client.IncompleteRead)
+
+
+def test_read_timeout_raises_fl511error_from_timeout_error() -> None:
+    release = threading.Event()
+
+    def handle(conn: socket.socket) -> None:
+        body = b'{"count": 1}'
+        headers = (
+            "HTTP/1.1 200 OK\r\n"
+            f"Content-Length: {len(body) + 100}\r\n"
+            "Content-Type: application/json\r\n"
+            "\r\n"
+        ).encode()
+        conn.recv(4096)
+        conn.sendall(headers + body[:4])
+        # Hold the connection open past the client's timeout, then release it
+        # once the test has made its assertion so this thread doesn't hang.
+        release.wait(timeout=5.0)
+
+    try:
+        with (
+            _raw_socket_server(handle) as base_url,
+            pytest.raises(fl511.FL511Error) as exc_info,
+        ):
+            fl511.fetch_count(base_url=base_url, timeout=0.2)
+    finally:
+        release.set()
+
+    assert isinstance(exc_info.value.__cause__, TimeoutError)

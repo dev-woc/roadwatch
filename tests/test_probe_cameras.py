@@ -382,6 +382,72 @@ def test_full_run_without_output_writes_default_database(
     assert object_ids == {1}
 
 
+def test_partial_run_without_report_path_protects_default_report(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    existing_report_path = probe_cameras.DEFAULT_REPORT_PATH
+    existing_report_path.parent.mkdir(parents=True, exist_ok=True)
+    existing_report_path.write_text('{"existing": true}')
+    existing_bytes = existing_report_path.read_bytes()
+
+    with ExitStack() as stack:
+        image_base = stack.enter_context(
+            fake_image_server(
+                {
+                    "/a.jpg": (200, {"Content-Type": "image/jpeg"}),
+                    "/b.jpg": (200, {"Content-Type": "image/jpeg"}),
+                }
+            )
+        )
+        rows = [
+            _row(1, "1001", "Marion", f"{image_base}/a.jpg"),
+            _row(2, "1002", "Marion", f"{image_base}/b.jpg"),
+        ]
+        arcgis_url = stack.enter_context(fake_arcgis_server(rows))
+
+        exit_code = probe_cameras.run(
+            db_path=None,
+            report_path=None,
+            workers=4,
+            timeout=2.0,
+            limit=1,
+            base_url=arcgis_url,
+        )
+
+    assert exit_code == 0
+    assert existing_report_path.read_bytes() == existing_bytes
+
+    partial_report = json.loads(probe_cameras.DEFAULT_PARTIAL_REPORT_PATH.read_text())
+    assert partial_report["partial"] is True
+
+
+def test_full_run_without_report_path_writes_default_report(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+
+    with ExitStack() as stack:
+        image_base = stack.enter_context(
+            fake_image_server({"/a.jpg": (200, {"Content-Type": "image/jpeg"})})
+        )
+        rows = [_row(1, "1001", "Marion", f"{image_base}/a.jpg")]
+        arcgis_url = stack.enter_context(fake_arcgis_server(rows))
+
+        exit_code = probe_cameras.run(
+            db_path=None,
+            report_path=None,
+            workers=4,
+            timeout=2.0,
+            base_url=arcgis_url,
+        )
+
+    assert exit_code == 0
+    report = json.loads(probe_cameras.DEFAULT_REPORT_PATH.read_text())
+    assert report["partial"] is False
+    assert report["verified"] == 1
+
+
 def test_zero_verified_leaves_existing_inventory_untouched(tmp_path: Path) -> None:
     db_path = tmp_path / "inventory.sqlite3"
     report_path = tmp_path / "report.json"

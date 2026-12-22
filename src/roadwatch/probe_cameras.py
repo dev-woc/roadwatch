@@ -15,6 +15,7 @@ from roadwatch import fl511, inventory, prober
 from roadwatch.districts import get_district, normalize_county
 
 DEFAULT_REPORT_PATH = Path("data/probe_report.json")
+DEFAULT_PARTIAL_REPORT_PATH = Path("data/probe_report.partial.json")
 
 
 def _is_miami_dade(county: str | None) -> bool:
@@ -24,7 +25,7 @@ def _is_miami_dade(county: str | None) -> bool:
 def run(
     *,
     db_path: Path | None = None,
-    report_path: Path = DEFAULT_REPORT_PATH,
+    report_path: Path | None = None,
     workers: int = prober.DEFAULT_WORKERS,
     timeout: float = prober.DEFAULT_TIMEOUT,
     limit: int | None = None,
@@ -42,6 +43,8 @@ def run(
     usable_count = len(cameras)
     full_listing_count = usable_count + len(listing.skipped)
     partial = limit is not None and limit < usable_count
+    if report_path is None:
+        report_path = DEFAULT_PARTIAL_REPORT_PATH if partial else DEFAULT_REPORT_PATH
     targets = cameras[:limit] if limit is not None else cameras
     by_id = {c.object_id: c for c in targets}
 
@@ -166,7 +169,7 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
     parser.add_argument("--workers", type=int, default=prober.DEFAULT_WORKERS)
     parser.add_argument("--timeout", type=float, default=prober.DEFAULT_TIMEOUT)
     parser.add_argument("--limit", type=int, default=None)
-    parser.add_argument("--report", type=Path, default=DEFAULT_REPORT_PATH)
+    parser.add_argument("--report", type=Path, default=None)
     return parser.parse_args(argv)
 
 
