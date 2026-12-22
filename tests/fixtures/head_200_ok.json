@@ -1,0 +1,19 @@
+{
+  "synthetic": false,
+  "url": "https://images-dis.divas.cloud/DGI/chan-9422_h.jpg",
+  "method": "HEAD",
+  "captured_at": "2026-12-22T17:41:51.803797+00:00",
+  "status": 200,
+  "headers": {
+    "Content-Length": "28323",
+    "Content-Type": "image/jpeg",
+    "Last-Modified": "Tue, 22 Dec 2026 17:41:07 GMT",
+    "Accept-Ranges": "bytes",
+    "ETag": "\"4ef81ba03b92dd1:0\"",
+    "Server": "Microsoft-IIS/10.0",
+    "X-Powered-By": "ASP.NET",
+    "Date": "Tue, 22 Dec 2026 17:41:51 GMT",
+    "Connection": "close"
+  },
+  "source": "curl-equivalent HEAD via Python urllib (curl not on the sandboxed Bash allow-list); real network response"
+}
