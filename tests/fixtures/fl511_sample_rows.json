@@ -1,0 +1,65 @@
+{
+  "_source": "LAYER/query?where=1=1&outFields=*&returnGeometry=true&outSR=4326&resultRecordCount=4&f=json and the same with where=COUNTY LIKE '%Dade%', captured 2026-12-22 per the plan's RESEARCH section",
+  "rows": [
+    {
+      "OBJECTID_1": 1,
+      "ID": "1215",
+      "DESCRIPT": "I-75 @ MM 352 NB",
+      "COUNTY": "Marion",
+      "HIGHWAY": "I-75",
+      "DIRECTION": "N",
+      "LATITUDE": 29.18658,
+      "LONGITUDE": -82.180882,
+      "TIMESTAMP": "07/20/2026 8:09:58 PM",
+      "IMAGE": "https://images-dis.divas.cloud/DGI/chan-9422_h.jpg"
+    },
+    {
+      "OBJECTID_1": 2,
+      "ID": "1216",
+      "DESCRIPT": "I-75 @ MM 350.8 NB",
+      "COUNTY": "Marion",
+      "HIGHWAY": "I-75",
+      "DIRECTION": "N",
+      "LATITUDE": 29.1688,
+      "LONGITUDE": -82.181154,
+      "TIMESTAMP": "07/20/2026 6:57:36 PM",
+      "IMAGE": "https://images-dis.divas.cloud/DGI/chan-9442_h.jpg"
+    },
+    {
+      "OBJECTID_1": 428,
+      "ID": "1032",
+      "DESCRIPT": "SR 826 SB at SR 836",
+      "COUNTY": "Miami-Dade",
+      "HIGHWAY": "SR-826",
+      "DIRECTION": "N",
+      "LATITUDE": 25.781502,
+      "LONGITUDE": -80.320471,
+      "TIMESTAMP": "07/19/2026 3:59:38 AM",
+      "IMAGE": "https://images-dis.divas.cloud/DGI/chan-283_h.jpg"
+    },
+    {
+      "OBJECTID_1": 429,
+      "ID": "1037",
+      "DESCRIPT": "75-3.95-SB",
+      "COUNTY": "Miami-Dade",
+      "HIGHWAY": "I-75",
+      "DIRECTION": "S",
+      "LATITUDE": 25.935276,
+      "LONGITUDE": -80.352313,
+      "TIMESTAMP": "07/20/2026 10:45:38 AM",
+      "IMAGE": "https://images-dis.divas.cloud/DGI/chan-3690_h.jpg"
+    },
+    {
+      "OBJECTID_1": 1789,
+      "ID": "1032",
+      "DESCRIPT": "I-75 at Indian Trace",
+      "COUNTY": "Broward",
+      "HIGHWAY": "I-75",
+      "DIRECTION": "N",
+      "LATITUDE": 26.123,
+      "LONGITUDE": -80.345,
+      "TIMESTAMP": "07/19/2026 3:00:00 AM",
+      "IMAGE": "https://images-dis.divas.cloud/DGI/chan-3826_h.jpg"
+    }
+  ]
+}

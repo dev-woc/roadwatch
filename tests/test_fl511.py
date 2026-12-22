@@ -1,0 +1,118 @@
+"""Tests for the FL511 ArcGIS FeatureServer fetcher.
+
+All HTTP is served by a local loopback http.server instance (see
+`fake_arcgis_server` below) -- the tests/conftest.py socket guard fails any
+test that reaches outside loopback.
+"""
+
+from __future__ import annotations
+
+import http.server
+import json
+import threading
+import urllib.parse
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
+from pathlib import Path
+
+import pytest
+
+from roadwatch import fl511
+
+FIXTURES_DIR = Path(__file__).parent / "fixtures"
+SAMPLE_ROWS = json.loads((FIXTURES_DIR / "fl511_sample_rows.json").read_text())["rows"]
+
+Responder = Callable[[dict[str, list[str]]], tuple[int, dict]]
+
+
+@contextmanager
+def fake_arcgis_server(responder: Responder) -> Iterator[str]:
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def do_GET(self) -> None:
+            parsed = urllib.parse.urlsplit(self.path)
+            params = urllib.parse.parse_qs(parsed.query)
+            status, body_obj = responder(params)
+            body = json.dumps(body_obj).encode()
+            self.send_response(status)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *args: object) -> None:
+            pass
+
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        host, port = server.server_address[:2]
+        yield f"http://{host}:{port}/layer"
+    finally:
+        server.shutdown()
+        thread.join()
+
+
+def _feature(row: dict) -> dict:
+    return {"attributes": row}
+
+
+def test_fetch_cameras_pages_until_exhausted() -> None:
+    def responder(params: dict[str, list[str]]) -> tuple[int, dict]:
+        if params.get("returnCountOnly") == ["true"]:
+            return 200, {"count": len(SAMPLE_ROWS)}
+        offset = int(params.get("resultOffset", ["0"])[0])
+        if offset == 0:
+            page = SAMPLE_ROWS[:2]
+            return 200, {"features": [_feature(r) for r in page], "exceededTransferLimit": True}
+        page = SAMPLE_ROWS[2:]
+        return 200, {"features": [_feature(r) for r in page]}
+
+    with fake_arcgis_server(responder) as base_url:
+        cameras = fl511.fetch_cameras(base_url=base_url, timeout=5.0)
+
+    assert len(cameras) == len(SAMPLE_ROWS)
+    assert {c.object_id for c in cameras} == {1, 2, 428, 429, 1789}
+
+
+def test_fetch_cameras_raises_on_arcgis_error_body() -> None:
+    def responder(params: dict[str, list[str]]) -> tuple[int, dict]:
+        return 200, {"error": {"code": 400, "message": "boom"}}
+
+    with fake_arcgis_server(responder) as base_url, pytest.raises(fl511.FL511Error):
+        fl511.fetch_cameras(base_url=base_url, timeout=5.0)
+
+
+def test_fetch_cameras_raises_on_count_mismatch() -> None:
+    def responder(params: dict[str, list[str]]) -> tuple[int, dict]:
+        if params.get("returnCountOnly") == ["true"]:
+            return 200, {"count": 999}
+        return 200, {"features": [_feature(r) for r in SAMPLE_ROWS]}
+
+    with fake_arcgis_server(responder) as base_url, pytest.raises(fl511.FL511Error):
+        fl511.fetch_cameras(base_url=base_url, timeout=5.0)
+
+
+def test_fetch_cameras_raises_on_empty_page_claiming_more_rows() -> None:
+    def responder(params: dict[str, list[str]]) -> tuple[int, dict]:
+        if params.get("returnCountOnly") == ["true"]:
+            return 200, {"count": 5}
+        return 200, {"features": [], "exceededTransferLimit": True}
+
+    with fake_arcgis_server(responder) as base_url, pytest.raises(fl511.FL511Error):
+        fl511.fetch_cameras(base_url=base_url, timeout=5.0)
+
+
+def test_duplicate_source_id_both_survive_as_distinct_cameras() -> None:
+    def responder(params: dict[str, list[str]]) -> tuple[int, dict]:
+        if params.get("returnCountOnly") == ["true"]:
+            return 200, {"count": len(SAMPLE_ROWS)}
+        return 200, {"features": [_feature(r) for r in SAMPLE_ROWS]}
+
+    with fake_arcgis_server(responder) as base_url:
+        cameras = fl511.fetch_cameras(base_url=base_url, timeout=5.0)
+
+    dupes = [c for c in cameras if c.source_id == "1032"]
+    assert len(dupes) == 2
+    assert {c.object_id for c in dupes} == {428, 1789}
+    assert {c.county for c in dupes} == {"Miami-Dade", "Broward"}
