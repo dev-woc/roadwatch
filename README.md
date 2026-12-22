@@ -30,16 +30,36 @@ Run it with:
 uv run python -m roadwatch.probe_cameras
 ```
 
-Options: `--output PATH` (default `data/camera_inventory.sqlite3`),
+Options: `--output PATH` (default: the live camera inventory DB,
+`data/camera_inventory.sqlite3`, on a full run; see below for partial runs),
 `--report PATH` (default `data/probe_report.json`), `--workers N` (default
 8), `--timeout SECONDS` (default 10), `--limit N` (probe only the first `N`
-listed cameras, and mark the report `"partial": true`).
+*usable* listed cameras — rows skipped for bad coordinates don't count
+against it — and mark the report `"partial": true`).
 
 This fetches Florida's FL511 camera listing from its public ArcGIS
 FeatureServer, HEAD-probes every camera's image URL, and stores only
 verified cameras (`200` + `image/jpeg`) in a local SQLite file. A failed
 fetch or zero verified cameras leaves any existing inventory untouched and
-exits non-zero.
+exits non-zero, regardless of `--output` or `--limit`.
+
+**Partial runs (`--limit`) and the default inventory.** A `--limit` run is
+exploratory by nature, so it's never allowed to silently overwrite the full
+production inventory: if `--limit` makes the run partial and no `--output`
+is given, the report is still written but the inventory write is skipped
+entirely, with a notice on stderr, and the process exits 0. Pass an explicit
+`--output` on a partial run to write that subset somewhere deliberately. A
+full run (no `--limit`, or `--limit` at or above the usable camera count)
+always writes to `--output`, defaulting to `data/camera_inventory.sqlite3`
+when `--output` is omitted.
+
+**Skipped rows.** A small number of FL511 rows can have a missing, null,
+non-numeric, or non-finite latitude or longitude. Such rows are skipped
+before probing (reason `invalid_coordinates`) rather than crashing the run
+or being stored with a fabricated coordinate. The report's
+`full_listing_count` includes skipped rows; `listed` is the number of
+cameras actually probed (post-`--limit`); `skipped` and `skipped_rows` give
+the count and details. Skipped rows alone never make a run `"partial"`.
 
 Notes:
 
@@ -53,11 +73,17 @@ Notes:
 - **A `200` is availability, not freshness.** The prober only proves the
   image URL currently returns `200 image/jpeg`; it says nothing about how
   recent that frame is.
+- **A malformed HEAD response is a rejection, not a crash.** A response that
+  fails at the HTTP protocol level (e.g. a garbled status line) is rejected
+  with reason `malformed_response` rather than raising and aborting the
+  batch; a bad or out-of-range port or a malformed URL (e.g. unparseable
+  IPv6) is rejected as `invalid_url` without attempting a network call.
 - **A live run (2026-12-22)** against the full listing: 4,057 cameras
   listed and probed, 3,652 verified, 405 rejected (404 × 404, network error
   × 1), 0 invalid URLs, Miami-Dade 340/389 verified — in ~68s with 16
-  workers. Numbers will drift as FL511's listing changes; don't treat this
-  as a standing baseline.
+  workers. This run predates the rework above (skipped-row handling,
+  `malformed_response`, and the partial-run inventory guard). Numbers will
+  drift as FL511's listing changes; don't treat this as a standing baseline.
 
 ## FL511 terms
 

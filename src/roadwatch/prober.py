@@ -9,6 +9,7 @@ semantics. Never falls back to GET.
 
 from __future__ import annotations
 
+import http.client
 import string
 import urllib.error
 import urllib.parse
@@ -28,8 +29,19 @@ _URL_SAFE_CHARS = "%" + string.punctuation.replace("%", "")
 
 
 class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
-    def redirect_request(self, req, fp, code, msg, headers, newurl):
+    # Override the http_error_30x methods directly, not just
+    # redirect_request: the base http_error_30x implementations parse the
+    # Location header (via urlparse) before ever calling redirect_request,
+    # so a malformed Location would raise there regardless of what
+    # redirect_request does. Returning None here short-circuits before
+    # that parsing, so the response surfaces as its original status code.
+    def http_error_301(self, req, fp, code, msg, headers):
         return None
+
+    http_error_302 = http_error_301
+    http_error_303 = http_error_301
+    http_error_307 = http_error_301
+    http_error_308 = http_error_301
 
 
 def _build_opener() -> urllib.request.OpenerDirector:
@@ -63,8 +75,12 @@ def classify_response(http_status: int, content_type: str | None) -> tuple[str, 
 
 
 def _is_valid_http_url(url: str) -> bool:
-    parsed = urllib.parse.urlsplit(url)
-    return parsed.scheme in ("http", "https") and bool(parsed.netloc)
+    try:
+        parsed = urllib.parse.urlsplit(url)
+        _ = parsed.port  # also raises ValueError/OverflowError on a bad or out-of-range port
+    except (ValueError, OverflowError):
+        return False
+    return parsed.scheme in ("http", "https") and bool(parsed.netloc) and bool(parsed.hostname)
 
 
 def _do_head(
@@ -84,8 +100,16 @@ def _do_head(
         if isinstance(exc.reason, TimeoutError):
             return None, None, "timeout"
         return None, None, "network_error"
+    except (http.client.InvalidURL, ValueError):
+        return None, None, "invalid_url"
     except OSError:
+        # Must come before HTTPException: http.client.RemoteDisconnected is
+        # both (it subclasses ConnectionResetError and BadStatusLine), and
+        # should stay a retriable network_error rather than a terminal
+        # malformed_response.
         return None, None, "network_error"
+    except http.client.HTTPException:
+        return None, None, "malformed_response"
 
 
 def probe_one(
@@ -111,6 +135,9 @@ def probe_one(
         )
         if not retriable or attempt == MAX_ATTEMPTS - 1:
             break
+
+    if error_reason == "invalid_url":
+        return ProbeResult(object_id, False, "rejected", "invalid_url", None, None, None)
 
     checked_at = datetime.now(UTC)
     if error_reason is not None:

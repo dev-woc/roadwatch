@@ -23,7 +23,7 @@ def _is_miami_dade(county: str | None) -> bool:
 
 def run(
     *,
-    db_path: Path = inventory.DEFAULT_DB_PATH,
+    db_path: Path | None = None,
     report_path: Path = DEFAULT_REPORT_PATH,
     workers: int = prober.DEFAULT_WORKERS,
     timeout: float = prober.DEFAULT_TIMEOUT,
@@ -33,13 +33,15 @@ def run(
     started_at = datetime.now(UTC)
 
     try:
-        cameras = fl511.fetch_cameras(base_url=base_url)
+        listing = fl511.fetch_listing(base_url=base_url)
     except fl511.FL511Error as exc:
         print(f"error: failed to fetch FL511 camera listing: {exc}", file=sys.stderr)
         return 1
 
-    full_listing_count = len(cameras)
-    partial = limit is not None and limit < full_listing_count
+    cameras = listing.cameras
+    usable_count = len(cameras)
+    full_listing_count = usable_count + len(listing.skipped)
+    partial = limit is not None and limit < usable_count
     targets = cameras[:limit] if limit is not None else cameras
     by_id = {c.object_id: c for c in targets}
 
@@ -115,10 +117,21 @@ def run(
         "verified": len(verified),
         "rejected": len(rejected_cameras),
         "invalid_url": len(invalid_url_cameras),
+        "skipped": len(listing.skipped),
         "by_reason": reason_counts,
         "miami_dade": {"total": miami_dade_total, "verified": miami_dade_verified},
         "rejected_cameras": rejected_cameras,
         "invalid_url_cameras": invalid_url_cameras,
+        "skipped_rows": [
+            {
+                "object_id": row.object_id,
+                "source_id": row.source_id,
+                "county": row.county,
+                "image_url": row.image_url,
+                "reason": row.reason,
+            }
+            for row in listing.skipped
+        ],
     }
 
     report_path.parent.mkdir(parents=True, exist_ok=True)
@@ -129,8 +142,17 @@ def run(
         print("error: zero cameras verified; inventory left unchanged", file=sys.stderr)
         return 1
 
+    if partial and db_path is None:
+        print(
+            "notice: partial run (--limit) with no --output given; "
+            "skipping the default inventory write to protect it",
+            file=sys.stderr,
+        )
+        return 0
+
+    resolved_db_path = inventory.DEFAULT_DB_PATH if db_path is None else db_path
     try:
-        inventory.replace_inventory(verified, db_path=db_path)
+        inventory.replace_inventory(verified, db_path=resolved_db_path)
     except ValueError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1
@@ -140,7 +162,7 @@ def run(
 
 def _parse_args(argv: list[str] | None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="FL511 camera inventory + health prober")
-    parser.add_argument("--output", type=Path, default=inventory.DEFAULT_DB_PATH)
+    parser.add_argument("--output", type=Path, default=None)
     parser.add_argument("--workers", type=int, default=prober.DEFAULT_WORKERS)
     parser.add_argument("--timeout", type=float, default=prober.DEFAULT_TIMEOUT)
     parser.add_argument("--limit", type=int, default=None)

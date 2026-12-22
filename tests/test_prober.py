@@ -7,16 +7,24 @@ tests/conftest.py socket guard fails any test that reaches outside loopback.
 from __future__ import annotations
 
 import http.server
+import json
 import socket
 import threading
 import time
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, field
+from pathlib import Path
 
 import pytest
 
 from roadwatch import prober
+
+FIXTURES_DIR = Path(__file__).parent / "fixtures"
+
+
+def _load_fixture(name: str) -> dict:
+    return json.loads((FIXTURES_DIR / name).read_text())
 
 
 @dataclass
@@ -224,6 +232,137 @@ def test_preexisting_percent_encoding_is_not_double_encoded() -> None:
     assert result.status == "ok"
     assert hits["/a%20b.jpg"] == 1
     assert hits.get("/a%2520b.jpg", 0) == 0
+
+
+# --- probe_one: driven by recorded HEAD fixtures -------------------------------------------
+
+
+def test_recorded_200_fixture_drives_probe_one() -> None:
+    fixture = _load_fixture("head_200_ok.json")
+    routes = {"/chan-9422_h.jpg": RouteSpec([(fixture["status"], fixture["headers"])])}
+    with run_server(routes) as (base_url, hits, methods):
+        result = prober.probe_one(1, f"{base_url}/chan-9422_h.jpg", timeout=2.0)
+    assert result.status == "ok"
+    assert result.reason is None
+    assert result.http_status == fixture["status"]
+    assert result.content_type == fixture["headers"]["Content-Type"]
+    assert methods == ["HEAD"]
+
+
+def test_recorded_404_fixture_drives_probe_one() -> None:
+    fixture = _load_fixture("head_404_missing.json")
+    routes = {"/chan-999999_h.jpg": RouteSpec([(fixture["status"], fixture["headers"])])}
+    with run_server(routes) as (base_url, hits, methods):
+        result = prober.probe_one(1, f"{base_url}/chan-999999_h.jpg", timeout=2.0)
+    assert result.status == "rejected"
+    assert result.reason == "http_404"
+    assert result.http_status == fixture["status"]
+    assert methods == ["HEAD"]
+
+
+# --- probe_one: malformed responses and malformed/invalid URLs ------------------------------
+
+
+def test_malformed_status_line_is_rejected_as_malformed_response() -> None:
+    sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    sock.bind(("127.0.0.1", 0))
+    sock.listen(1)
+    host, port = sock.getsockname()
+
+    def serve_one() -> None:
+        conn, _ = sock.accept()
+        try:
+            conn.recv(4096)
+            conn.sendall(b"NOT A VALID STATUS LINE\r\n\r\n")
+        finally:
+            conn.close()
+
+    thread = threading.Thread(target=serve_one, daemon=True)
+    thread.start()
+    try:
+        result = prober.probe_one(1, f"http://{host}:{port}/x.jpg", timeout=2.0)
+    finally:
+        thread.join()
+        sock.close()
+
+    assert result.status == "rejected"
+    assert result.reason == "malformed_response"
+    assert result.attempted is True
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "http://127.0.0.1:bad/x.jpg",
+        "http://127.0.0.1:99999/x.jpg",
+        "http://[::1/x.jpg",
+    ],
+)
+def test_malformed_url_is_rejected_without_a_network_call(url: str) -> None:
+    result = prober.probe_one(1, url, timeout=2.0)
+    assert result.attempted is False
+    assert result.status == "rejected"
+    assert result.reason == "invalid_url"
+    assert result.checked_at is None
+
+
+def test_302_with_malformed_location_is_rejected_as_http_302() -> None:
+    routes = {"/x.jpg": RouteSpec([(302, {"Location": "http://[bad"})])}
+    with run_server(routes) as (base_url, hits, methods):
+        result = prober.probe_one(1, f"{base_url}/x.jpg", timeout=2.0)
+    assert result.status == "rejected"
+    assert result.reason == "http_302"
+    assert result.http_status == 302
+    assert methods == ["HEAD"]
+
+
+@contextmanager
+def _raw_malformed_status_server() -> Iterator[str]:
+    sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    sock.bind(("127.0.0.1", 0))
+    sock.listen(1)
+    host, port = sock.getsockname()
+
+    def serve_one() -> None:
+        try:
+            conn, _ = sock.accept()
+        except OSError:
+            return
+        try:
+            conn.recv(4096)
+            conn.sendall(b"NOT A VALID STATUS LINE\r\n\r\n")
+        finally:
+            conn.close()
+
+    thread = threading.Thread(target=serve_one, daemon=True)
+    thread.start()
+    try:
+        yield f"http://{host}:{port}/x.jpg"
+    finally:
+        thread.join()
+        sock.close()
+
+
+def test_probe_cameras_batch_mixes_good_malformed_and_bad_port() -> None:
+    routes = {"/good.jpg": RouteSpec([(200, {"Content-Type": "image/jpeg"})])}
+    with run_server(routes) as (base_url, hits, methods), _raw_malformed_status_server() as bad_url:
+        results = prober.probe_cameras(
+            [
+                (1, f"{base_url}/good.jpg"),
+                (2, bad_url),
+                (3, "http://127.0.0.1:99999/x.jpg"),
+            ],
+            workers=4,
+            timeout=2.0,
+        )
+    assert len(results) == 3
+    by_id = {r.object_id: r for r in results}
+    assert by_id[1].status == "ok"
+    assert by_id[2].status == "rejected"
+    assert by_id[2].reason == "malformed_response"
+    assert by_id[3].status == "rejected"
+    assert by_id[3].reason == "invalid_url"
+    assert by_id[3].attempted is False
 
 
 def test_probe_cameras_never_falls_back_to_get() -> None:

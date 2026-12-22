@@ -103,6 +103,59 @@ def test_fetch_cameras_raises_on_empty_page_claiming_more_rows() -> None:
         fl511.fetch_cameras(base_url=base_url, timeout=5.0)
 
 
+def _synthetic_row(object_id: int, latitude: object, longitude: object) -> dict:
+    # Synthetic: the live FL511 layer currently has zero null-coordinate rows
+    # (per the plan's RESEARCH), so this null-coordinate row is fabricated
+    # to exercise the defensive skip path, not a real fixture.
+    return {
+        "OBJECTID_1": object_id,
+        "ID": "9999",
+        "DESCRIPT": "synthetic test row",
+        "COUNTY": "Marion",
+        "HIGHWAY": "I-75",
+        "DIRECTION": "N",
+        "LATITUDE": latitude,
+        "LONGITUDE": longitude,
+        "TIMESTAMP": "07/20/2026 8:09:58 PM",
+        "IMAGE": "https://images-dis.divas.cloud/DGI/chan-9999_h.jpg",
+    }
+
+
+def test_fetch_listing_skips_null_latitude_row() -> None:
+    rows = [*SAMPLE_ROWS, _synthetic_row(9001, None, -82.0)]
+
+    def responder(params: dict[str, list[str]]) -> tuple[int, dict]:
+        if params.get("returnCountOnly") == ["true"]:
+            return 200, {"count": len(rows)}
+        return 200, {"features": [_feature(r) for r in rows]}
+
+    with fake_arcgis_server(responder) as base_url:
+        listing = fl511.fetch_listing(base_url=base_url, timeout=5.0)
+
+    assert len(listing.cameras) == len(SAMPLE_ROWS)
+    assert {c.object_id for c in listing.cameras} == {1, 2, 428, 429, 1789}
+    assert len(listing.skipped) == 1
+    assert listing.skipped[0].object_id == 9001
+    assert listing.skipped[0].reason == "invalid_coordinates"
+
+
+def test_fetch_listing_skips_null_longitude_row() -> None:
+    rows = [*SAMPLE_ROWS, _synthetic_row(9002, 29.0, None)]
+
+    def responder(params: dict[str, list[str]]) -> tuple[int, dict]:
+        if params.get("returnCountOnly") == ["true"]:
+            return 200, {"count": len(rows)}
+        return 200, {"features": [_feature(r) for r in rows]}
+
+    with fake_arcgis_server(responder) as base_url:
+        listing = fl511.fetch_listing(base_url=base_url, timeout=5.0)
+
+    assert len(listing.cameras) == len(SAMPLE_ROWS)
+    assert len(listing.skipped) == 1
+    assert listing.skipped[0].object_id == 9002
+    assert listing.skipped[0].reason == "invalid_coordinates"
+
+
 def test_duplicate_source_id_both_survive_as_distinct_cameras() -> None:
     def responder(params: dict[str, list[str]]) -> tuple[int, dict]:
         if params.get("returnCountOnly") == ["true"]:

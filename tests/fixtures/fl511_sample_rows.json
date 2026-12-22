@@ -1,5 +1,5 @@
 {
-  "_source": "LAYER/query?where=1=1&outFields=*&returnGeometry=true&outSR=4326&resultRecordCount=4&f=json and the same with where=COUNTY LIKE '%Dade%', captured 2026-12-22 per the plan's RESEARCH section",
+  "_source": "Values transcribed from the response of https://services.arcgis.com/3wFbqsFPLeKqOlIK/arcgis/rest/services/FL511_Traffic_Cameras/FeatureServer/0/query?where=OBJECTID_1+IN+(1,2,428,429,1789)&outFields=OBJECTID_1,ID,DESCRIPT,COUNTY,HIGHWAY,DIRECTION,LATITUDE,LONGITUDE,TIMESTAMP,IMAGE&returnGeometry=false&orderByFields=OBJECTID_1&f=json, captured 2026-12-22 per the plan's RESEARCH section",
   "rows": [
     {
       "OBJECTID_1": 1,
@@ -55,10 +55,10 @@
       "DESCRIPT": "I-75 at Indian Trace",
       "COUNTY": "Broward",
       "HIGHWAY": "I-75",
-      "DIRECTION": "N",
-      "LATITUDE": 26.123,
-      "LONGITUDE": -80.345,
-      "TIMESTAMP": "07/19/2026 3:00:00 AM",
+      "DIRECTION": "S",
+      "LATITUDE": 26.1341,
+      "LONGITUDE": -80.39645,
+      "TIMESTAMP": "07/20/2026 8:13:28 PM",
       "IMAGE": "https://images-dis.divas.cloud/DGI/chan-3826_h.jpg"
     }
   ]

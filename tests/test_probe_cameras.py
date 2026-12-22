@@ -17,6 +17,8 @@ from contextlib import ExitStack, contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
 
+import pytest
+
 from roadwatch import inventory, probe_cameras
 
 
@@ -204,6 +206,180 @@ def test_failed_fetch_leaves_existing_inventory_untouched(tmp_path: Path) -> Non
     object_ids = {row[0] for row in conn.execute("SELECT object_id FROM cameras")}
     conn.close()
     assert object_ids == {99}
+
+
+def test_skipped_rows_are_reported_and_valid_cameras_still_probed(tmp_path: Path) -> None:
+    with ExitStack() as stack:
+        image_base = stack.enter_context(
+            fake_image_server({"/a.jpg": (200, {"Content-Type": "image/jpeg"})})
+        )
+        rows = [
+            _row(1, "1001", "Marion", f"{image_base}/a.jpg"),
+            {**_row(2, "1002", "Marion", f"{image_base}/a.jpg"), "LATITUDE": None},
+        ]
+        arcgis_url = stack.enter_context(fake_arcgis_server(rows))
+
+        db_path = tmp_path / "inventory.sqlite3"
+        report_path = tmp_path / "report.json"
+        exit_code = probe_cameras.run(
+            db_path=db_path,
+            report_path=report_path,
+            workers=4,
+            timeout=2.0,
+            base_url=arcgis_url,
+        )
+
+    assert exit_code == 0
+
+    report = json.loads(report_path.read_text())
+    assert report["full_listing_count"] == 2
+    assert report["listed"] == 1
+    assert report["skipped"] == 1
+    assert report["skipped_rows"] == [
+        {
+            "object_id": 2,
+            "source_id": "1002",
+            "county": "Marion",
+            "image_url": f"{image_base}/a.jpg",
+            "reason": "invalid_coordinates",
+        }
+    ]
+    assert report["partial"] is False
+
+    conn = sqlite3.connect(db_path)
+    object_ids = {row[0] for row in conn.execute("SELECT object_id FROM cameras")}
+    conn.close()
+    assert object_ids == {1}
+
+
+def test_partial_run_without_output_protects_default_inventory(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    inventory.replace_inventory(
+        [
+            inventory.VerifiedCamera(
+                object_id=99,
+                source_id="9999",
+                location="existing",
+                county="Marion",
+                latitude=1.0,
+                longitude=2.0,
+                district=5,
+                image_url="https://images-dis.divas.cloud/DGI/chan-99_h.jpg",
+                last_checked_at=datetime.now(UTC),
+                http_status=200,
+                content_type="image/jpeg",
+            )
+        ],
+        db_path=inventory.DEFAULT_DB_PATH,
+    )
+
+    with ExitStack() as stack:
+        image_base = stack.enter_context(
+            fake_image_server(
+                {
+                    "/a.jpg": (200, {"Content-Type": "image/jpeg"}),
+                    "/b.jpg": (200, {"Content-Type": "image/jpeg"}),
+                }
+            )
+        )
+        rows = [
+            _row(1, "1001", "Marion", f"{image_base}/a.jpg"),
+            _row(2, "1002", "Marion", f"{image_base}/b.jpg"),
+        ]
+        arcgis_url = stack.enter_context(fake_arcgis_server(rows))
+
+        report_path = tmp_path / "report.json"
+        exit_code = probe_cameras.run(
+            db_path=None,
+            report_path=report_path,
+            workers=4,
+            timeout=2.0,
+            limit=1,
+            base_url=arcgis_url,
+        )
+
+    assert exit_code == 0
+
+    report = json.loads(report_path.read_text())
+    assert report["partial"] is True
+    assert report["verified"] == 1
+
+    conn = sqlite3.connect(inventory.DEFAULT_DB_PATH)
+    object_ids = {row[0] for row in conn.execute("SELECT object_id FROM cameras")}
+    conn.close()
+    assert object_ids == {99}
+
+
+def test_partial_run_with_explicit_output_writes_to_that_path(tmp_path: Path) -> None:
+    with ExitStack() as stack:
+        image_base = stack.enter_context(
+            fake_image_server(
+                {
+                    "/a.jpg": (200, {"Content-Type": "image/jpeg"}),
+                    "/b.jpg": (200, {"Content-Type": "image/jpeg"}),
+                }
+            )
+        )
+        rows = [
+            _row(1, "1001", "Marion", f"{image_base}/a.jpg"),
+            _row(2, "1002", "Marion", f"{image_base}/b.jpg"),
+        ]
+        arcgis_url = stack.enter_context(fake_arcgis_server(rows))
+
+        db_path = tmp_path / "explicit.sqlite3"
+        report_path = tmp_path / "report.json"
+        exit_code = probe_cameras.run(
+            db_path=db_path,
+            report_path=report_path,
+            workers=4,
+            timeout=2.0,
+            limit=1,
+            base_url=arcgis_url,
+        )
+
+    assert exit_code == 0
+
+    report = json.loads(report_path.read_text())
+    assert report["partial"] is True
+
+    conn = sqlite3.connect(db_path)
+    object_ids = {row[0] for row in conn.execute("SELECT object_id FROM cameras")}
+    conn.close()
+    assert object_ids == {1}
+
+
+def test_full_run_without_output_writes_default_database(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+
+    with ExitStack() as stack:
+        image_base = stack.enter_context(
+            fake_image_server({"/a.jpg": (200, {"Content-Type": "image/jpeg"})})
+        )
+        rows = [_row(1, "1001", "Marion", f"{image_base}/a.jpg")]
+        arcgis_url = stack.enter_context(fake_arcgis_server(rows))
+
+        report_path = tmp_path / "report.json"
+        exit_code = probe_cameras.run(
+            db_path=None,
+            report_path=report_path,
+            workers=4,
+            timeout=2.0,
+            base_url=arcgis_url,
+        )
+
+    assert exit_code == 0
+
+    report = json.loads(report_path.read_text())
+    assert report["partial"] is False
+
+    conn = sqlite3.connect(inventory.DEFAULT_DB_PATH)
+    object_ids = {row[0] for row in conn.execute("SELECT object_id FROM cameras")}
+    conn.close()
+    assert object_ids == {1}
 
 
 def test_zero_verified_leaves_existing_inventory_untouched(tmp_path: Path) -> None:
